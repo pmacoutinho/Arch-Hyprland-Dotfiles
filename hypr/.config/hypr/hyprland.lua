@@ -193,7 +193,8 @@ hl.on("hyprland.start", function()
     if bar == "hyprpanel" then
         hl.exec_cmd("hyprpanel")
     else
-        hl.exec_cmd("sleep 0.5; wayle panel start")
+        -- (With NVIDIA's explicit sync off: see ~/.scripts/after-resume.)
+        hl.exec_cmd("sleep 0.5; __NV_DISABLE_EXPLICIT_SYNC=1 wayle panel start")
     end
     hl.exec_cmd("hyprpaper")
     hl.exec_cmd("hypridle")

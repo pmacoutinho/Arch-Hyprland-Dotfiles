@@ -1,6 +1,9 @@
 #!/bin/bash
 # Run by hypridle after the laptop wakes up (after_sleep_cmd in hypridle.conf).
 
+# What the desktop does in the first minute (the slow lock screen after a wake).
+~/.scripts/wake-trace &
+
 # GVfs's HTTP helper keeps connections open across the sleep. Ones that went
 # through a VPN tunnel that is gone now never get an answer, and a request on
 # one hangs until TCP gives up (~15 min). HyprPanel loads music cover art
@@ -102,23 +105,19 @@ fix_screens() {
     # with its last popup frozen black), so it's ended for sure; and if no
     # Wayle is left, one is started.
     #
-    # Only once the screen is unlocked (the bar isn't shown under the lock
-    # anyway). Restarted under it, the lock screen stopped drawing what was
-    # typed: 2026-11-25, the bar went down 5 s after waking and came back
-    # at 16 s, and hyprlock drew nothing from 6 s to 41 s, keys and all (as on
-    # 11-20 and 11-22). One waiting at a time (another sleep, another run).
-    exec 8>"${XDG_RUNTIME_DIR:-/tmp}/after-resume.bar.lock"
-    flock -n 8 || exit 0
-    while pidof hyprlock >/dev/null; do sleep 1; done
+    # Started with NVIDIA's explicit sync off, as hyprlock (hyprlock-logged):
+    # on 2026-11-27 the bar spun at 100% CPU from the wake on, didn't answer
+    # the restart, and was killed 30 s in, which froze the screen for ~8 s.
+    # A bar that doesn't answer within 5 s is ended right away.
+    export __NV_DISABLE_EXPLICIT_SYNC=1
     if old=$(pidof wayle); then
-        logger -t after-resume "restarting the bar"
-        timeout 20 wayle panel restart >/dev/null 2>&1 8>&-
+        timeout 5 wayle panel restart >/dev/null 2>&1
         sleep 3
         for p in $old; do kill "$p" 2>/dev/null; done
         sleep 2
         for p in $old; do kill -9 "$p" 2>/dev/null; done
         sleep 1
-        pidof wayle >/dev/null || wayle panel start >/dev/null 2>&1 8>&-
+        pidof wayle >/dev/null || wayle panel start >/dev/null 2>&1
     fi
 ) &
 

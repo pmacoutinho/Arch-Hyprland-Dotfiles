@@ -1,0 +1,39 @@
+#!/bin/bash
+# Records the first minute after a wake (run by ~/.scripts/after-resume), to
+# find why the lock screen takes ~35 s to show what's typed (2026-11-24 on).
+# Every 0.5 s: how long Hyprland takes to answer hyprctl, and what its main
+# thread and hyprlock's are doing (state and the kernel function they wait
+# in); every 2 s the GPU's load and the busiest processes.
+# Kept in ~/.local/state/wake-trace/, the last 10 wakes.
+
+DIR="${XDG_STATE_HOME:-$HOME/.local/state}/wake-trace"
+mkdir -p "$DIR"
+OUT="$DIR/$(date +%Y%m%d-%H%M%S).log"
+ls -1t "$DIR"/*.log 2>/dev/null | tail -n +10 | xargs -r rm -f
+
+thread() {  # "<state> <wchan>" of a process's main thread
+    [ -n "$1" ] && [ -r "/proc/$1/stat" ] || { echo "- -"; return; }
+    echo "$(awk '{print $3}' "/proc/$1/stat" 2>/dev/null) $(cat "/proc/$1/wchan" 2>/dev/null)"
+}
+
+start=$(date +%s%N)
+{
+    echo "# wake trace from $(date -Is)"
+    echo "# t(s)  hyprctl(ms)  Hyprland-main  hyprlock-main  load"
+    for i in $(seq 120); do
+        now=$(date +%s%N)
+        t=$(( (now - start) / 1000000 ))
+        timeout 3 hyprctl -j activeworkspace >/dev/null 2>&1
+        rc=$?
+        ms=$(( ($(date +%s%N) - now) / 1000000 ))
+        [ $rc -eq 0 ] || ms="${ms}(rc=$rc)"
+        printf '%d.%03d  %s  %s  %s  %s\n' $((t / 1000)) $((t % 1000)) "$ms" \
+            "$(thread "$(pidof -s Hyprland)")" "$(thread "$(pidof -s hyprlock)")" \
+            "$(cut -d' ' -f1 /proc/loadavg)"
+        if (( i % 4 == 1 )); then
+            echo "   gpu: $(timeout 2 nvidia-smi --query-gpu=utilization.gpu,pstate,clocks.gr --format=csv,noheader 2>&1)"
+            echo "   cpu: $(top -b -n 2 -d 0.2 -w 200 | awk '/^ *PID/ {n++; next} n == 2 && c++ < 5 {printf "%s %s, ", $NF, $9}')"
+        fi
+        sleep 0.5
+    done
+} > "$OUT" 2>&1

@@ -23,7 +23,8 @@ stop() {
 start() {
     case $1 in
         # (`wayle panel start` launches its shell in the background.)
-        wayle) wayle panel start >/dev/null 2>&1 ;;
+        # (NVIDIA's explicit sync off, see ~/.scripts/after-resume.)
+        wayle) __NV_DISABLE_EXPLICIT_SYNC=1 wayle panel start >/dev/null 2>&1 ;;
         hyprpanel) hyprctl eval 'hl.dispatch(hl.dsp.exec_cmd("hyprpanel"))' >/dev/null ;;
     esac
 }
