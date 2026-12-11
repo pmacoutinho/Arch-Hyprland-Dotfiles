@@ -1,0 +1,211 @@
+#!/usr/bin/env python3
+"""The bar's tray shows only apps you can't see: a tray icon is hidden while
+its app has a window on a workspace (its app icon is on the bar's workspaces
+then), and comes back when the window is closed or sent to a special
+workspace (the app is still running in the tray).
+
+An icon belongs to a window when the process behind the icon is the window's,
+or runs the same program (e.g. one of Chrome's). Hidden through Wayle's
+systray blacklist (its icon IDs), set with `wayle config set`, which keeps it
+in ~/.config/wayle/runtime.toml, not the dotfiles' config.toml.
+
+Apps add their icon before or after their window. So the icons of apps
+that have had a window (remembered in ~/.local/state/tray-autohide.json) stay
+hidden for GRACE seconds after the app starts, while its window opens; an app
+that starts in the tray only shows its icon after that. After its window
+closes, an icon comes back CLOSE_GRACE seconds later if the app is still
+running (closing the window often quits the app, whose icon lingers a moment).
+
+Apps in ALWAYS_SHOW keep their icon regardless (Slack: it shows unread and
+notification badges).
+
+Follows Hyprland's event socket and the tray's own D-Bus signals.
+Autostarted by hyprland.lua; one at a time.
+"""
+import fnmatch
+import json
+import os
+import signal
+import socket
+import subprocess
+import time
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDFILE = os.path.join(RUN, "tray-autohide.pid")
+KNOWN = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")),
+                     "tray-autohide.json")
+GRACE = 8  # seconds
+CLOSE_GRACE = 2
+ALWAYS_SHOW = ("Slack_*",)  # icon ID patterns
+WATCHER = "org.kde.StatusNotifierWatcher"
+EVENTS = (b"openwindow", b"closewindow", b"movewindow")
+
+
+def exe(pid):
+    try:
+        return os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return None
+
+
+class TrayAutohide:
+    def __init__(self, bus):
+        self.bus = bus
+        self.applied = None  # the blacklist Wayle has (None: unknown / a set failed)
+        self.pending = 0
+        self.buf = b""
+        self.first_seen = {}  # tray item -> when it appeared
+        self.had_window = set()  # tray items whose app has had a window
+        self.closed_at = {}  # tray item -> when its app's last window closed
+        try:
+            with open(KNOWN) as f:
+                self.known = set(json.load(f))  # icon IDs of apps with windows
+        except (OSError, ValueError):
+            self.known = set()
+        for name in ("StatusNotifierItemRegistered", "StatusNotifierItemUnregistered"):
+            bus.signal_subscribe(None, WATCHER, name, "/StatusNotifierWatcher", None,
+                                 Gio.DBusSignalFlags.NONE, lambda *_: self.schedule(), None)
+        self.schedule()
+
+    def schedule(self, delay=100):
+        """Update after a burst of events settles."""
+        if self.pending:
+            GLib.source_remove(self.pending)
+        self.pending = GLib.timeout_add(delay, self.update)
+
+    def call(self, dest, path, iface, method, args, reply):
+        return self.bus.call_sync(dest, path, iface, method, args,
+                                  GLib.VariantType(reply), Gio.DBusCallFlags.NONE,
+                                  1000, None).unpack()[0]
+
+    def tray_items(self):
+        """(item, icon ID, pid) of every tray icon."""
+        try:
+            names = self.call(WATCHER, "/StatusNotifierWatcher", "org.freedesktop.DBus.Properties",
+                              "Get", GLib.Variant("(ss)", (WATCHER, "RegisteredStatusNotifierItems")),
+                              "(v)")
+        except GLib.Error:
+            return []
+        items = []
+        for name in names:
+            dest, _, path = name.partition("/")
+            try:
+                pid = self.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                GLib.Variant("(s)", (dest,)), "(u)")
+                item_id = self.call(dest, "/" + path if path else "/StatusNotifierItem",
+                                    "org.freedesktop.DBus.Properties", "Get",
+                                    GLib.Variant("(ss)", ("org.kde.StatusNotifierItem", "Id")), "(v)")
+            except GLib.Error:
+                continue
+            items.append((name, item_id, pid))
+        return items
+
+    def update(self):
+        self.pending = 0
+        try:
+            out = subprocess.run(["hyprctl", "-j", "clients"], capture_output=True,
+                                 text=True, timeout=5).stdout
+            windows = [c["pid"] for c in json.loads(out) if c["workspace"]["id"] > 0]
+        except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+            self.schedule(5000)
+            return False
+        pids = set(windows)
+        programs = {exe(p) for p in windows} - {None}
+        now = time.monotonic()
+        items = self.tray_items()
+        names = {name for name, _, _ in items}
+        self.first_seen = {n: t for n, t in self.first_seen.items() if n in names}
+        self.had_window &= names
+        self.closed_at = {n: t for n, t in self.closed_at.items() if n in names}
+        hidden, shown, wait = set(), set(), None
+        items = [(n, i, p) for n, i, p in items
+                 if not any(fnmatch.fnmatchcase(i, pat) for pat in ALWAYS_SHOW)]
+        for name, item_id, pid in items:
+            since = now - self.first_seen.setdefault(name, now)
+            if pid in pids or exe(pid) in programs:
+                hidden.add(item_id)
+                self.had_window.add(name)
+                self.closed_at.pop(name, None)
+                continue
+            if name in self.had_window:
+                left = CLOSE_GRACE - (now - self.closed_at.setdefault(name, now))
+            elif item_id in self.known:
+                left = GRACE - since
+            else:
+                left = 0
+            if left <= 0:
+                shown.add(item_id)
+            else:
+                wait = min(wait or left, left)
+        known = {i for i in self.known | hidden
+                 if not any(fnmatch.fnmatchcase(i, pat) for pat in ALWAYS_SHOW)}
+        if known != self.known:
+            self.known = known
+            os.makedirs(os.path.dirname(KNOWN), exist_ok=True)
+            with open(KNOWN, "w") as f:
+                json.dump(sorted(self.known), f)
+        if wait is not None:
+            self.schedule(int(wait * 1000) + 50)
+        # Known apps not running stay listed, so they start hidden.
+        hidden = sorted(glob_escape(i) for i in (self.known - shown) | hidden)
+        if hidden != self.applied:
+            ok = subprocess.run(["wayle", "config", "set", "modules.systray.blacklist",
+                                 json.dumps(hidden)], capture_output=True).returncode == 0
+            self.applied = hidden if ok else None
+            if not ok:
+                self.schedule(5000)  # Wayle restarting: try again
+        return False
+
+    def hyprland_event(self, sock, _condition):
+        data = sock.recv(65536)
+        if not data:
+            loop.quit()  # Hyprland is gone
+            return False
+        self.buf += data
+        *lines, self.buf = self.buf.split(b"\n")
+        if any(line.split(b">>", 1)[0].startswith(EVENTS) for line in lines):
+            self.schedule()
+        return True
+
+
+def glob_escape(text):
+    """The blacklist takes glob patterns: match this ID literally."""
+    return "".join(f"[{c}]" if c in "*?[]" else c for c in text)
+
+
+def main():
+    global loop
+    try:
+        with open(PIDFILE) as f:
+            old = int(f.read())
+        with open(f"/proc/{old}/cmdline", "rb") as f:
+            if b"tray-autohide" in f.read():
+                os.kill(old, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    with open(PIDFILE, "w") as f:
+        f.write(str(os.getpid()))
+
+    loop = GLib.MainLoop()
+    try:
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
+    except (ImportError, ValueError):
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, loop.quit)
+    app = TrayAutohide(Gio.bus_get_sync(Gio.BusType.SESSION, None))
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(os.path.join(RUN, "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"],
+                              ".socket2.sock"))
+    GLib.io_add_watch(sock, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, app.hyprland_event)
+    loop.run()
+
+
+if __name__ == "__main__":
+    main()

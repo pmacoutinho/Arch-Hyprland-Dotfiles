@@ -216,6 +216,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.scripts/osd.py")
     -- Numbers on the bar's empty workspaces: gaps and the one after the last used
     hl.exec_cmd("~/.scripts/workspace-numbers")
+    -- Tray icons only for apps with no window on a workspace
+    hl.exec_cmd("~/.scripts/tray-autohide")
 end)
 
 
