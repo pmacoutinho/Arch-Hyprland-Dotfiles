@@ -214,6 +214,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("~/.scripts/battery-warn")
     -- Volume/brightness indicator, vertical like HyprPanel's (Wayle's is off).
     hl.exec_cmd("~/.scripts/osd.py")
+    -- Numbers on the bar's empty workspaces: gaps and the one after the last used
+    hl.exec_cmd("~/.scripts/workspace-numbers")
 end)
 
 

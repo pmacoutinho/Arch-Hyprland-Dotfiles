@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Numbers on the bar's empty workspaces worth knowing about: every one in a
+gap between used ones, and the one after the last used one.
+
+Wayle (hyprland-workspaces) can only show workspaces 1 to N even when empty
+(min-workspace-count), so N is kept at one more than the highest used
+workspace. Set with `wayle config set`, which keeps it in
+~/.config/wayle/runtime.toml, not the dotfiles' config.toml. config.toml shows
+numbers (display-mode = "label"); styles/index.scss shows them only on empty
+workspaces (used ones and the current one keep their icons / a blank square)
+and hides the dash Wayle puts on empty ones.
+
+Follows Hyprland's event socket. Autostarted by hyprland.lua; one at a time.
+"""
+import json
+import os
+import select
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
+PIDFILE = os.path.join(RUN, "workspace-numbers.pid")
+MODULE = "modules.hyprland-workspaces"
+EVENTS = (b"openwindow", b"closewindow", b"movewindow", b"createworkspace",
+          b"destroyworkspace", b"renameworkspace", b"monitoradded", b"monitorremoved")
+
+
+def wanted():
+    out = subprocess.run(["hyprctl", "-j", "workspaces"], capture_output=True,
+                         text=True, timeout=5).stdout
+    used = [w["id"] for w in json.loads(out) if w["windows"] > 0 and w["id"] > 0]
+    return max(used, default=0) + 1
+
+
+def wayle_set(path, value):
+    try:
+        return subprocess.run(["wayle", "config", "set", path, str(value)],
+                              capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def main():
+    try:
+        with open(PIDFILE) as f:
+            old = int(f.read())
+        with open(f"/proc/{old}/cmdline", "rb") as f:
+            if b"workspace-numbers" in f.read():
+                os.kill(old, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    with open(PIDFILE, "w") as f:
+        f.write(str(os.getpid()))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.connect(os.path.join(RUN, "hypr", os.environ["HYPRLAND_INSTANCE_SIGNATURE"],
+                              ".socket2.sock"))
+    applied = None  # what Wayle has now (None: a failed set, tried again)
+    buf = b""
+    dirty = True
+    while True:
+        if dirty:
+            time.sleep(0.05)  # a burst of events (a window moved) -> one update
+            try:
+                count = wanted()
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                count = applied
+            if count != applied:
+                applied = count if wayle_set(f"{MODULE}.min-workspace-count", count) else None
+            dirty = applied is None
+        # Wait for events; every 10 s while a set has failed (Wayle restarting).
+        ready, _, _ = select.select([sock], [], [], 10 if dirty else None)
+        if not ready:
+            continue
+        data = sock.recv(65536)
+        if not data:
+            return  # Hyprland is gone
+        buf += data
+        *lines, buf = buf.split(b"\n")
+        if any(line.split(b">>", 1)[0].startswith(EVENTS) for line in lines):
+            dirty = True
+
+
+if __name__ == "__main__":
+    main()

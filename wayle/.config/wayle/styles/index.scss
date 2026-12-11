@@ -68,6 +68,31 @@ menubutton.bar-button > button.toggle image {
 .workspace-custom-icon {
   -gtk-icon-size: 16px;
 }
+// Empty workspaces show their number (~/.scripts/workspace-numbers) instead
+// of Wayle's dash (except the one you're on, below), as big as the app icons
+// and in their colour.
+.workspace .workspace-icon.workspace-icon-empty {
+  -gtk-icon-size: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.workspaces .workspace .workspace-label {
+  font-family: "Noto Sans CJK JP";  // the numbers are kanji (config.toml)
+  font-size: 15px;  // as tall as the icons, and the bar stays 30 px
+}
+.workspaces .workspace.empty .workspace-label {
+  color: var(--ws-occupied-color);
+  min-width: 16px;  // an icon's width
+}
+// No number on used workspaces, nor on the one you're on: empty, that one
+// keeps Wayle's dash.
+.workspaces .workspace.occupied .workspace-label,
+.workspaces .workspace.active .workspace-label {
+  font-size: 0;
+}
+.workspaces .workspace.active .workspace-icon.workspace-icon-empty {
+  -gtk-icon-size: 16px;
+}
 
 // Icon to label: HyprPanel left ~7 px between them. Wayle centres icons in a
 // 16 px square, so narrow ones get more room on both sides and need less
