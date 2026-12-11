@@ -460,10 +460,13 @@ hl.bind(mainMod .. " + G", hl.dsp.layout("swapsplit")) -- dwindle
 -- ADDED BINDS
 hl.bind(mainMod .. " + F", hl.dsp.exec_cmd("firefox"))
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("/home/pedro/.local/bin/hyprlock-logged"))
-hl.bind(mainMod .. " + S", hl.dsp.exec_cmd("spotify-launcher"))
 -- Screenshots leave out night mode's tint by themselves (since Hyprland 0.57.1
 -- a capture gets the frame before the screen shader), so no wrapper is needed.
+-- hyprshot saves them and copies them to the clipboard too.
 hl.bind("PRINT",           hl.dsp.exec_cmd("hyprshot -m region -o ~/Pictures/Screenshots/"))
+hl.bind(mainMod .. " + S", hl.dsp.exec_cmd("hyprshot -m region -o ~/Pictures/Screenshots/"))
+-- The whole screen (the focused one, with two).
+hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd("hyprshot -m output -m active -o ~/Pictures/Screenshots/"))
 -- NOTE: the .conf had `bind = $shiftMod, PRINT, ...` but $shiftMod was never defined,
 -- so that bind never worked. Assuming SHIFT was intended.
 hl.bind("SHIFT + PRINT",   hl.dsp.exec_cmd("hyprshot -m region -o ~/Pictures/Screenshots/"))
