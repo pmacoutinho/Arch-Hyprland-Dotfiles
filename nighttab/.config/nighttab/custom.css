@@ -1,0 +1,14 @@
+/* Loaded by ~/.scripts/nighttab-server after nightTab's own styles.
+ *
+ * Bookmark icons Font Awesome doesn't have: the bookmark keeps an icon from
+ * nightTab's picker (so its size and colour settings apply) and its glyph is
+ * swapped for an SVG from icons/, drawn in the icon's colour like the rest. */
+.bookmark-link[href^="https://mail.proton.me"] .bookmark-display-visual-icon > div::before {
+    content: "";
+    display: inline-block;
+    vertical-align: top;
+    width: 1em;
+    height: 1em;
+    background-color: currentColor;
+    mask: url("icons/proton-mail.svg") center / contain no-repeat;
+}

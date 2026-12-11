@@ -67,7 +67,7 @@ git clone --recurse-submodules https://github.com/pmacoutinho/Arch-Hyprland-Dotf
 cd Arch-Hyprland-Dotfiles
 
 # Stow everything
-stow -t ~ bash hypr hyprpanel wayle wireplumber kitty nvim rofi cava starship scripts tmux
+stow -t ~ bash hypr hyprpanel wayle wireplumber kitty nvim rofi cava starship scripts tmux nighttab
 
 # Or stow individual packages
 stow -t ~ hypr

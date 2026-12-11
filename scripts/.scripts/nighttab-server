@@ -13,6 +13,10 @@ Firefox may clear (e.g. "delete site data on close"). So the page also saves
 them here (~/.local/share/nighttab-data/data.json, last 5 versions kept as
 data.json.1…5) and restores them when its localStorage is empty.
 
+Own additions: ~/.config/nighttab/custom.css (loaded after nightTab's styles,
+e.g. bookmark icons Font Awesome doesn't have), served with the files next to
+it under /custom/.
+
 Point new tabs at http://127.0.0.1:PORT/. Best with a Firefox autoconfig
 (/usr/lib/firefox/firefox.cfg) setting AboutNewTab.newTabURL: Firefox then
 keeps the address bar empty and focused, which a new-tab add-on can't do.
@@ -31,6 +35,8 @@ ROOT = os.environ.get("NIGHTTAB_DIR", os.path.join(HOME, ".local/share/nighttab"
 THEME = os.environ.get("NIGHTTAB_THEME_CSS",
                        os.path.join(HOME, ".local/state/theme/current/nighttab.css"))
 DATA = os.environ.get("NIGHTTAB_DATA", os.path.join(HOME, ".local/share/nighttab-data/data.json"))
+CUSTOM = os.environ.get("NIGHTTAB_CUSTOM", os.path.join(HOME, ".config/nighttab"))
+TYPES = {".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png"}
 KEEP = 5
 PORT = 47321
 
@@ -130,7 +136,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path in ("/", "/index.html"):
             with open(os.path.join(ROOT, "index.html"), "rb") as f:
                 page = f.read().replace(b"<head>", b"<head>" + HEAD, 1)
+            page = page.replace(b"</head>", b'<link rel="stylesheet" href="/custom/custom.css"></head>', 1)
             return self.send(page, "text/html; charset=utf-8")
+        if path.startswith("/custom/"):
+            return self.custom(path[len("/custom/"):])
         if path == "/events":
             return self.events()
         if path == "/data":
@@ -142,6 +151,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             except OSError:
                 return self.send_error(404)
         return super().do_GET()
+
+    def custom(self, name):
+        """A file from CUSTOM (nothing outside it)."""
+        root = os.path.realpath(CUSTOM)
+        file = os.path.realpath(os.path.join(root, name))
+        kind = TYPES.get(os.path.splitext(file)[1])
+        if not file.startswith(root + os.sep) or not kind:
+            return self.send_error(404)
+        try:
+            with open(file, "rb") as f:
+                return self.send(f.read(), kind)
+        except OSError:
+            if name == "custom.css":
+                return self.send(b"", "text/css; charset=utf-8")
+            return self.send_error(404)
 
     def local(self):
         """Only the nightTab page itself: right Host (no DNS rebinding) and,
